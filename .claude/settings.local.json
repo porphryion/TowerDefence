@@ -7,7 +7,15 @@
       "mcp__UnityMCP__manage_components",
       "mcp__UnityMCP__manage_scene",
       "mcp__UnityMCP__delete_script",
-      "mcp__UnityMCP__manage_editor"
+      "mcp__UnityMCP__manage_editor",
+      "Bash(wc -l /c/Unity/UnityProjects/towerdefencegit/TowerDefence/Assets/Scripts/*.cs)",
+      "mcp__UnityMCP__refresh_unity",
+      "mcp__UnityMCP__manage_asset",
+      "mcp__UnityMCP__manage_prefabs",
+      "mcp__UnityMCP__execute_menu_item",
+      "mcp__UnityMCP__find_gameobjects",
+      "mcp__UnityMCP__set_active_instance",
+      "Bash(ls \"C:/Unity/UnityProjects/towerdefencegit/TowerDefence/Assets/Scripts/CardTypes\"*)"
     ]
   }
 }

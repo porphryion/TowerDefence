@@ -1,130 +1,104 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 public class Enemy : MonoBehaviour
 {
-    // All currently active enemies — used by CursorAoE and towers
     public static readonly List<Enemy> ActiveEnemies = new List<Enemy>();
-
-    [Header("Stats")]
-    public float maxHealth = 100f;
-    public float moveSpeed = 2f;
-    public float damage = 10f;
-
-    [Header("Health Bar")]
-    public float healthBarWidth = 0.8f;
-    public float healthBarHeight = 0.08f;
-    public Vector3 healthBarOffset = new Vector3(0f, 0.65f, 0f);
-
-    private float _currentHealth;
-    private EnemySpawner _spawner;
-    private Transform _fillTransform;
-    private SpriteRenderer _fillRenderer;
+    public static event Action<Enemy> OnEnemyDied;
 
     private static readonly Vector2 BasePosition = Vector2.zero;
-    private static Sprite _sharedSprite;
+    private const float REACH_THRESHOLD = 0.1f;
 
-    void Awake()
+    private float _maxHealth;
+    private float _currentHealth;
+    private float _speed;
+    private float _damage;
+    private bool _isDead;
+    private HealthBar _healthBar;
+    private HitFlash _hitFlash;
+    private DeathEffect _deathEffect;
+
+    public void Initialize(float health, float speed, float damage)
     {
-        EnsureSprite();
-        BuildHealthBar();
-    }
-
-    void OnEnable()  => ActiveEnemies.Add(this);
-    void OnDisable() => ActiveEnemies.Remove(this);
-
-    // ── Init ──────────────────────────────────────────────────────────────────
-
-    static void EnsureSprite()
-    {
-        if (_sharedSprite != null) return;
-        Texture2D tex = new Texture2D(1, 1);
-        tex.SetPixel(0, 0, Color.white);
-        tex.Apply();
-        _sharedSprite = Sprite.Create(tex, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f), 1f);
-    }
-
-    void BuildHealthBar()
-    {
-        // Dark background
-        GameObject bg = new GameObject("HB_BG");
-        bg.transform.SetParent(transform);
-        bg.transform.localPosition = healthBarOffset;
-        bg.transform.localScale = new Vector3(healthBarWidth, healthBarHeight, 1f);
-        SpriteRenderer bgSr = bg.AddComponent<SpriteRenderer>();
-        bgSr.sprite = _sharedSprite;
-        bgSr.color = new Color(0.15f, 0.15f, 0.15f);
-        bgSr.sortingOrder = 2;
-
-        // Colored fill
-        GameObject fill = new GameObject("HB_Fill");
-        fill.transform.SetParent(transform);
-        fill.transform.localPosition = healthBarOffset;
-        fill.transform.localScale = new Vector3(healthBarWidth, healthBarHeight, 1f);
-        _fillRenderer = fill.AddComponent<SpriteRenderer>();
-        _fillRenderer.sprite = _sharedSprite;
-        _fillRenderer.color = Color.green;
-        _fillRenderer.sortingOrder = 3;
-        _fillTransform = fill.transform;
-    }
-
-    public void Initialize(EnemySpawner spawner, float health, float speed, float dmg)
-    {
-        _spawner = spawner;
-        maxHealth = health;
+        _maxHealth = health;
         _currentHealth = health;
-        moveSpeed = speed;
-        damage = dmg;
-        RefreshHealthBar();
-    }
+        _speed = speed;
+        _damage = damage;
+        _isDead = false;
 
-    // ── Update ────────────────────────────────────────────────────────────────
+        _healthBar ??= GetComponent<HealthBar>();
+        _hitFlash ??= GetComponent<HitFlash>();
+        _deathEffect ??= GetComponent<DeathEffect>();
+
+        _healthBar?.SetFill(1f);
+        _healthBar?.SetColor(Color.green);
+        _hitFlash?.ResetColor();
+        _deathEffect?.ResetVisuals();
+
+        if (!ActiveEnemies.Contains(this))
+            ActiveEnemies.Add(this);
+    }
 
     void Update()
     {
-        transform.position = Vector2.MoveTowards(transform.position, BasePosition, moveSpeed * Time.deltaTime);
-        if ((Vector2)transform.position == BasePosition)
-            OnReachBase();
-    }
+        if (_isDead) return;
+        if (GameManager.Instance == null || GameManager.Instance.CurrentState != GameManager.GameState.Playing)
+            return;
 
-    // ── Damage / Death ────────────────────────────────────────────────────────
+        transform.position = Vector2.MoveTowards(
+            transform.position, BasePosition, _speed * Time.deltaTime);
 
-    void OnReachBase()
-    {
-        if (Base.Instance != null)
-            Base.Instance.TakeDamage(damage);
-        _spawner.ReturnToPool(gameObject);
+        if (Vector2.Distance(transform.position, BasePosition) < REACH_THRESHOLD)
+        {
+            Base.Instance?.TakeDamage(_damage);
+            Deactivate();
+        }
     }
 
     public void TakeDamage(float amount)
     {
-        _currentHealth = Mathf.Max(0f, _currentHealth - amount);
-        RefreshHealthBar();
+        if (_isDead || _currentHealth <= 0f) return;
+
+        _currentHealth -= amount;
+        float percent = Mathf.Clamp01(_currentHealth / _maxHealth);
+
+        _healthBar?.SetFill(percent);
+        _healthBar?.SetColor(Color.Lerp(Color.red, Color.green, percent));
+        _hitFlash?.Flash();
+
+        DamageNumber.Spawn(transform.position, amount, Color.yellow);
+
         if (_currentHealth <= 0f)
-            Die();
+        {
+            _isDead = true;
+            OnEnemyDied?.Invoke(this);
+
+            // Remove from active list immediately so wave-clear checks don't hang
+            ActiveEnemies.Remove(this);
+
+            if (_deathEffect != null)
+                _deathEffect.Play(() => gameObject.SetActive(false));
+            else
+                gameObject.SetActive(false);
+        }
     }
 
-    void Die() => _spawner.ReturnToPool(gameObject);
-
-    // ── Health bar ────────────────────────────────────────────────────────────
-
-    void RefreshHealthBar()
+    private void Deactivate()
     {
-        if (_fillTransform == null || _fillRenderer == null) return;
+        _isDead = true;
+        gameObject.SetActive(false);
+    }
 
-        float pct = Mathf.Clamp01(_currentHealth / maxHealth);
-        float fillWidth = healthBarWidth * pct;
+    void OnDisable()
+    {
+        ActiveEnemies.Remove(this);
+    }
 
-        Vector3 scale = _fillTransform.localScale;
-        scale.x = fillWidth;
-        _fillTransform.localScale = scale;
-
-        // Left-anchor: shift so bar shrinks from the right
-        Vector3 pos = healthBarOffset;
-        pos.x -= (healthBarWidth - fillWidth) * 0.5f;
-        _fillTransform.localPosition = pos;
-
-        // Green -> Yellow -> Red
-        _fillRenderer.color = Color.Lerp(Color.red, Color.green, pct);
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        ActiveEnemies.Clear();
+        OnEnemyDied = null;
     }
 }

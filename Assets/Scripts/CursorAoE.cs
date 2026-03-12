@@ -1,45 +1,105 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 public class CursorAoE : MonoBehaviour
 {
     [Header("AoE Settings")]
-    public float radius = 2f;
-    public float damagePerSecond = 20f;
-    [Tooltip("How often damage ticks (seconds).")]
-    public float tickInterval = 0.15f;
+    [SerializeField] private float baseRadius = 2f;
+    [SerializeField] private float baseDamagePerSecond = 20f;
+    [SerializeField] private float baseTickInterval = 0.15f;
 
     [Header("Visual")]
-    public Color ringColor = new Color(1f, 0.3f, 0.1f, 0.9f);
-    [Tooltip("Ring border thickness in pixels (texture is 256px).")]
-    [Range(2, 20)]
-    public int ringThickness = 6;
+    [SerializeField] private Color ringColor = new Color(1f, 0.3f, 0.1f, 0.9f);
+    [SerializeField] [Range(2, 20)] private int ringThickness = 6;
 
+    private float _radius;
+    private float _damagePerSecond;
+    private float _tickInterval;
+
+    private Camera _mainCamera;
     private float _tickTimer;
-    private Camera _cam;
-    private readonly List<Enemy> _snapshot = new List<Enemy>();
+    private Texture2D _ringTexture;
+    private Sprite _ringSprite;
+    private AoEPulse _pulse;
 
     void Awake()
     {
-        _cam = Camera.main;
+        _mainCamera = Camera.main;
+        if (_mainCamera == null)
+        {
+            Debug.LogError("[CursorAoE] No MainCamera found!");
+            enabled = false;
+            return;
+        }
+
+        _radius = baseRadius;
+        _damagePerSecond = baseDamagePerSecond;
+        _tickInterval = baseTickInterval;
+
         BuildRingSprite();
+        _pulse = GetComponent<AoEPulse>();
     }
 
-    // ── Visual — SpriteRenderer ring ──────────────────────────────────────────
+    void Update()
+    {
+        if (GameManager.Instance != null && GameManager.Instance.CurrentState != GameManager.GameState.Playing)
+            return;
 
-    void BuildRingSprite()
+        UpdatePosition();
+        UpdateDamage();
+    }
+
+    private void UpdatePosition()
+    {
+        if (Mouse.current == null) return;
+
+        Vector2 screenPos = Mouse.current.position.ReadValue();
+        Vector3 worldPos = _mainCamera.ScreenToWorldPoint(new Vector3(screenPos.x, screenPos.y, 0f));
+        worldPos.z = 0f;
+        transform.position = worldPos;
+    }
+
+    private void UpdateDamage()
+    {
+        _tickTimer += Time.deltaTime;
+        if (_tickTimer < _tickInterval) return;
+        _tickTimer = 0f;
+
+        float dmg = _damagePerSecond * _tickInterval;
+        float radiusSqr = _radius * _radius;
+        bool hitAny = false;
+
+        for (int i = Enemy.ActiveEnemies.Count - 1; i >= 0; i--)
+        {
+            var enemy = Enemy.ActiveEnemies[i];
+            if (enemy == null || !enemy.gameObject.activeInHierarchy) continue;
+
+            float dx = enemy.transform.position.x - transform.position.x;
+            float dy = enemy.transform.position.y - transform.position.y;
+
+            if (dx * dx + dy * dy <= radiusSqr)
+            {
+                enemy.TakeDamage(dmg);
+                hitAny = true;
+            }
+        }
+
+        if (hitAny)
+            _pulse?.Pulse();
+    }
+
+    private void BuildRingSprite()
     {
         const int size = 256;
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.filterMode = FilterMode.Bilinear;
-        tex.wrapMode   = TextureWrapMode.Clamp;
+        _ringTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        _ringTexture.filterMode = FilterMode.Bilinear;
+        _ringTexture.wrapMode = TextureWrapMode.Clamp;
 
         Color[] pixels = new Color[size * size];
 
-        float center  = size * 0.5f;
-        float outerR  = center - 1f;
-        float innerR  = outerR - ringThickness;
+        float center = size * 0.5f;
+        float outerR = center - 1f;
+        float innerR = outerR - ringThickness;
         float outerR2 = outerR * outerR;
         float innerR2 = innerR * innerR;
 
@@ -54,64 +114,41 @@ public class CursorAoE : MonoBehaviour
             }
         }
 
-        tex.SetPixels(pixels);
-        tex.Apply();
+        _ringTexture.SetPixels(pixels);
+        _ringTexture.Apply();
 
-        // PPU = size → sprite is 1×1 world unit. Scale by diameter to match radius.
-        Sprite spr = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+        _ringSprite = Sprite.Create(_ringTexture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
 
-        SpriteRenderer sr = gameObject.AddComponent<SpriteRenderer>();
-        sr.sprite       = spr;
+        var sr = gameObject.AddComponent<SpriteRenderer>();
+        sr.sprite = _ringSprite;
         sr.sortingOrder = 10;
 
-        transform.localScale = Vector3.one * (radius * 2f);
+        transform.localScale = Vector3.one * (_radius * 2f);
     }
 
-    // ── Update — follow mouse & tick damage ───────────────────────────────────
+    public float Radius => _radius;
+    public float DamagePerSecond => _damagePerSecond;
+    public float TickInterval => _tickInterval;
 
-    void Update()
+    public void SetCardBonuses(float bonusDamage, float bonusRadius, float speedReduction)
     {
-        // New Input System: read mouse screen position
-        if (Mouse.current == null) return;
-        Vector2 screenPos = Mouse.current.position.ReadValue();
-
-        Vector3 worldPos = _cam.ScreenToWorldPoint(new Vector3(screenPos.x, screenPos.y, 0f));
-        worldPos.z = 0f;
-        transform.position = worldPos;
-
-        _tickTimer += Time.deltaTime;
-        if (_tickTimer >= tickInterval)
-        {
-            _tickTimer = 0f;
-            ApplyDamage(worldPos);
-        }
+        _damagePerSecond = baseDamagePerSecond + bonusDamage;
+        _radius = baseRadius + bonusRadius;
+        _tickInterval = Mathf.Max(0.03f, baseTickInterval * (1f - Mathf.Clamp01(speedReduction)));
+        transform.localScale = Vector3.one * (_radius * 2f);
     }
 
-    // ── Damage — snapshot for safe iteration ──────────────────────────────────
-
-    void ApplyDamage(Vector3 center)
+    void OnDestroy()
     {
-        float dmg = damagePerSecond * tickInterval;
-        float r2  = radius * radius;
-
-        _snapshot.Clear();
-        _snapshot.AddRange(Enemy.ActiveEnemies);
-
-        foreach (Enemy e in _snapshot)
-        {
-            if (e == null || !e.gameObject.activeInHierarchy) continue;
-
-            float dx = e.transform.position.x - center.x;
-            float dy = e.transform.position.y - center.y;
-
-            if (dx * dx + dy * dy <= r2)
-                e.TakeDamage(dmg);
-        }
+        if (_ringSprite != null)
+            Destroy(_ringSprite);
+        if (_ringTexture != null)
+            Destroy(_ringTexture);
     }
 
     void OnDrawGizmosSelected()
     {
         Gizmos.color = ringColor;
-        Gizmos.DrawWireSphere(transform.position, radius);
+        Gizmos.DrawWireSphere(transform.position, _radius);
     }
 }
