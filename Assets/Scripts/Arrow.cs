@@ -17,6 +17,8 @@ public class Arrow : MonoBehaviour
     private float _splash;
     private bool _isCrit;
     private bool _active;
+    private float _frostAmount;
+    private float _frostDuration;
 
     // Arc flight
     private Vector2 _startPos;
@@ -35,7 +37,8 @@ public class Arrow : MonoBehaviour
 
     public void Launch(Vector3 origin, Vector2 targetPos, float damage,
         float critChance, float critMult, int pierce, float splash,
-        float speed, float maxFlightTime)
+        float speed, float maxFlightTime,
+        bool forceCrit = false, float frostAmount = 0f, float frostDuration = 0f)
     {
         _sr = GetComponent<SpriteRenderer>();
         _damage = damage;
@@ -43,6 +46,8 @@ public class Arrow : MonoBehaviour
         _critMult = critMult;
         _pierceRemaining = pierce + 1;
         _splash = splash;
+        _frostAmount = frostAmount;
+        _frostDuration = frostDuration;
         _active = true;
         _hitEnemies.Clear();
 
@@ -55,8 +60,14 @@ public class Arrow : MonoBehaviour
         _maxHeight = effectiveDist * 0.4f;
         _flightTime = 0f;
 
-        _isCrit = Random.value < _critChance;
+        _isCrit = forceCrit || Random.value < _critChance;
         _sr.sprite = _isCrit ? _critSprite : _normalSprite;
+
+        // Frost tint
+        if (_frostAmount > 0f)
+            _sr.color = new Color(0.6f, 0.85f, 1f, 1f);
+        else
+            _sr.color = Color.white;
 
         transform.position = origin;
         gameObject.SetActive(true);
@@ -114,6 +125,7 @@ public class Arrow : MonoBehaviour
 
         for (int i = Enemy.ActiveEnemies.Count - 1; i >= 0; i--)
         {
+            if (i >= Enemy.ActiveEnemies.Count) continue;
             var enemy = Enemy.ActiveEnemies[i];
             if (enemy == null || !enemy.gameObject.activeInHierarchy) continue;
             if (_hitEnemies.Contains(enemy)) continue;
@@ -142,6 +154,9 @@ public class Arrow : MonoBehaviour
 
         enemy.TakeDamage(dmg);
 
+        if (_frostAmount > 0f)
+            enemy.ApplySlow(_frostAmount, _frostDuration);
+
         if (_isCrit)
         {
             DamageNumber.Spawn(enemy.transform.position, dmg,
@@ -163,6 +178,7 @@ public class Arrow : MonoBehaviour
 
             for (int i = Enemy.ActiveEnemies.Count - 1; i >= 0; i--)
             {
+                if (i >= Enemy.ActiveEnemies.Count) continue;
                 var other = Enemy.ActiveEnemies[i];
                 if (other == null || other == enemy || !other.gameObject.activeInHierarchy) continue;
                 if (_hitEnemies.Contains(other)) continue;

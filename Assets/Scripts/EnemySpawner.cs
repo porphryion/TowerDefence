@@ -8,16 +8,20 @@ public class EnemySpawner : MonoBehaviour
     [SerializeField] private GameObject enemyPrefab;
 
     [Header("Pool")]
-    [SerializeField] private int initialPoolSize = 50;
-    [SerializeField] private int maxPoolSize = 500;
-    [SerializeField] private int poolBatchSize = 10;
+    [SerializeField] private int initialPoolSize = 100;
+    [SerializeField] private int maxPoolSize = 3000;
+    [SerializeField] private int poolBatchSize = 50;
 
     [Header("Wave Settings")]
-    [SerializeField] private int initialEnemiesPerWave = 4;
-    [SerializeField] private float waveScaleMultiplier = 1.2f;
-    [SerializeField] private float spawnInterval = 0.15f;
-    [SerializeField] private float waveCooldown = 2f;
-    [SerializeField] private float maxWaitForClear = 10f;
+    [SerializeField] private int initialEnemiesPerWave = 6;
+    [SerializeField] private float waveScaleMultiplier = 1.25f;
+    [SerializeField] private float maxWaveDuration = 20f;
+    [SerializeField] private float waveCooldown = 1.5f;
+    [SerializeField] private float maxWaitForClear = 8f;
+
+    [Header("Burst Spawning")]
+    [SerializeField] private int baseBurstSize = 3;
+    [SerializeField] private float burstSpawnRadius = 0.4f;
 
     [Header("Enemy Base Stats")]
     [SerializeField] private float baseHealth = 12f;
@@ -26,6 +30,15 @@ public class EnemySpawner : MonoBehaviour
     [SerializeField] private float speedPerWave = 0.06f;
     [SerializeField] private float baseDamage = 10f;
     [SerializeField] private float damagePerWave = 2f;
+
+    [Header("Boss Settings")]
+    [SerializeField] private int bossWaveInterval = 5;
+    [SerializeField] private float bossHealthMult = 8f;
+    [SerializeField] private float bossSpeedMult = 0.5f;
+    [SerializeField] private float bossDamageMult = 3f;
+    [SerializeField] private float bossScale = 2.5f;
+    [SerializeField] private int bossCountBase = 1;
+    [SerializeField] private Color bossColor = new Color(0.8f, 0.15f, 0.15f, 1f);
 
     private readonly List<GameObject> _pool = new List<GameObject>();
     private Camera _mainCamera;
@@ -138,18 +151,70 @@ public class EnemySpawner : MonoBehaviour
             wave++;
             GameManager.Instance?.StartWave(wave);
 
+            // Expand pool ahead of need
             int enemyCount = Mathf.RoundToInt(
                 initialEnemiesPerWave * Mathf.Pow(waveScaleMultiplier, wave - 1));
+            yield return StartCoroutine(EnsurePoolSize(enemyCount + 20));
+
+            bool isBossWave = wave % bossWaveInterval == 0;
+
             float health = baseHealth + healthPerWave * (wave - 1);
             float speed = baseSpeed + speedPerWave * (wave - 1);
             float damage = baseDamage + damagePerWave * (wave - 1);
 
-            for (int i = 0; i < enemyCount; i++)
+            // Spawn bosses on boss waves
+            if (isBossWave)
+            {
+                int bossCount = bossCountBase + (wave / bossWaveInterval - 1);
+                yield return StartCoroutine(SpawnBosses(bossCount, health, speed, damage));
+            }
+
+            // Normal enemies (fewer on boss waves)
+            int normalCount = isBossWave ? Mathf.RoundToInt(enemyCount * 0.5f) : enemyCount;
+
+            yield return StartCoroutine(SpawnEnemyBursts(wave, normalCount, health, speed, damage));
+        }
+    }
+
+    private IEnumerator EnsurePoolSize(int needed)
+    {
+        while (_pool.Count < needed && _pool.Count < maxPoolSize)
+        {
+            int batch = Mathf.Min(poolBatchSize, needed - _pool.Count);
+            for (int i = 0; i < batch; i++)
+                CreatePooledEnemy();
+            yield return null;
+        }
+    }
+
+    private IEnumerator SpawnEnemyBursts(int wave, int enemyCount, float health, float speed, float damage)
+    {
+        if (enemyCount <= 0) yield break;
+
+        // Burst size grows aggressively with wave
+        int burstSize = baseBurstSize + wave;
+
+        // Calculate timing to fit within maxWaveDuration
+        int numBursts = Mathf.CeilToInt((float)enemyCount / burstSize);
+        float delayBetweenBursts = maxWaveDuration / Mathf.Max(numBursts, 1);
+
+        // Clamp so we don't wait too long between small wave bursts
+        delayBetweenBursts = Mathf.Min(delayBetweenBursts, 1.0f);
+
+        int spawned = 0;
+        while (spawned < enemyCount)
+        {
+            Vector2 burstOrigin = GetSpawnPosition();
+            int thisGroup = Mathf.Min(burstSize, enemyCount - spawned);
+
+            // Spawn entire burst instantly (no per-enemy delay)
+            for (int i = 0; i < thisGroup; i++)
             {
                 var obj = GetFromPool();
                 if (obj == null) continue;
 
-                obj.transform.position = GetSpawnPosition();
+                Vector2 offset = Random.insideUnitCircle * burstSpawnRadius;
+                obj.transform.position = burstOrigin + offset;
 
                 var enemy = obj.GetComponent<Enemy>();
                 if (enemy == null)
@@ -158,9 +223,33 @@ public class EnemySpawner : MonoBehaviour
                     continue;
                 }
                 enemy.Initialize(health, speed, damage);
-
-                yield return new WaitForSeconds(spawnInterval);
+                spawned++;
             }
+
+            // Only wait between bursts, not between individual enemies
+            yield return new WaitForSeconds(delayBetweenBursts);
+        }
+    }
+
+    private IEnumerator SpawnBosses(int count, float baseHp, float baseSpd, float baseDmg)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var obj = GetFromPool();
+            if (obj == null) continue;
+
+            obj.transform.position = GetSpawnPosition();
+            obj.transform.localScale = Vector3.one * bossScale;
+
+            var enemy = obj.GetComponent<Enemy>();
+            if (enemy == null)
+            {
+                obj.SetActive(false);
+                continue;
+            }
+            enemy.Initialize(baseHp * bossHealthMult, baseSpd * bossSpeedMult, baseDmg * bossDamageMult, true, bossColor);
+
+            yield return new WaitForSeconds(0.3f);
         }
     }
 

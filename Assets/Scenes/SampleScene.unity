@@ -434,13 +434,16 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Archer
   baseDamage: 10
-  baseFireRate: 1
+  baseFireRate: 5
   baseCritChance: 0.05
   baseCritMult: 1.5
   arrowSpeed: 12
   arrowLifetime: 3
   arrowPoolSize: 80
-  spreadPerArrow: 0.5
+  baseCursorRadius: 0.3
+  radiusPerArrow: 0.15
+  cursorRingColor: {r: 1, g: 0.85, b: 0.4, a: 0.7}
+  cursorRingThickness: 4
 --- !u!4 &924673491
 Transform:
   m_ObjectHideFlags: 0
@@ -593,6 +596,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Wallet
   startingMoney: 50
   moneyPerKill: 5
+  maxKillGoldPerWave: 15
   waveBaseBonus: 10
   waveBonusPerWave: 5
 --- !u!114 &1959976475
@@ -649,20 +653,29 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemySpawner
   enemyPrefab: {fileID: 475827743079041946, guid: 5bd3e3fcb75833140b28d65b1af93179, type: 3}
-  initialPoolSize: 200
-  maxPoolSize: 500
+  initialPoolSize: 2000
+  maxPoolSize: 5000
   poolBatchSize: 10
-  initialEnemiesPerWave: 4
-  waveScaleMultiplier: 1.2
-  spawnInterval: 0.15
+  initialEnemiesPerWave: 40
+  waveScaleMultiplier: 1.5
+  maxWaveDuration: 20
   waveCooldown: 3
-  maxWaitForClear: 10
-  baseHealth: 20
+  maxWaitForClear: 20
+  baseBurstSize: 5
+  burstSpawnRadius: 0.3
+  baseHealth: 10
   healthPerWave: 5
-  baseSpeed: 1.5
+  baseSpeed: 0.5
   speedPerWave: 0.1
   baseDamage: 10
   damagePerWave: 2
+  bossWaveInterval: 5
+  bossHealthMult: 8
+  bossSpeedMult: 0.5
+  bossDamageMult: 3
+  bossScale: 2.5
+  bossCountBase: 1
+  bossColor: {r: 0.8, g: 0.15, b: 0.15, a: 1}
 --- !u!4 &1995873538
 Transform:
   m_ObjectHideFlags: 0

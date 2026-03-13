@@ -15,26 +15,45 @@ public class Enemy : MonoBehaviour
     private float _speed;
     private float _damage;
     private bool _isDead;
+    private bool _isBoss;
+    private float _slowFactor;
+    private float _slowTimer;
     private HealthBar _healthBar;
     private HitFlash _hitFlash;
     private DeathEffect _deathEffect;
+    private SpriteRenderer _sr;
+    private Color _baseColor = Color.white;
 
-    public void Initialize(float health, float speed, float damage)
+    public bool IsBoss => _isBoss;
+
+    public void Initialize(float health, float speed, float damage, bool isBoss = false, Color? tint = null)
     {
         _maxHealth = health;
         _currentHealth = health;
         _speed = speed;
         _damage = damage;
         _isDead = false;
+        _isBoss = isBoss;
 
         _healthBar ??= GetComponent<HealthBar>();
         _hitFlash ??= GetComponent<HitFlash>();
         _deathEffect ??= GetComponent<DeathEffect>();
+        _sr ??= GetComponent<SpriteRenderer>();
 
         _healthBar?.SetFill(1f);
         _healthBar?.SetColor(Color.green);
         _hitFlash?.ResetColor();
         _deathEffect?.ResetVisuals();
+
+        _slowFactor = 0f;
+        _slowTimer = 0f;
+
+        if (!isBoss)
+            transform.localScale = Vector3.one;
+
+        _baseColor = tint ?? Color.white;
+        if (_sr != null)
+            _sr.color = _baseColor;
 
         if (!ActiveEnemies.Contains(this))
             ActiveEnemies.Add(this);
@@ -46,14 +65,36 @@ public class Enemy : MonoBehaviour
         if (GameManager.Instance == null || GameManager.Instance.CurrentState != GameManager.GameState.Playing)
             return;
 
+        // Slow decay
+        if (_slowTimer > 0f)
+        {
+            _slowTimer -= Time.deltaTime;
+            if (_slowTimer <= 0f)
+            {
+                _slowFactor = 0f;
+                if (_sr != null) _sr.color = _baseColor;
+            }
+        }
+
+        float currentSpeed = _speed * (1f - _slowFactor);
         transform.position = Vector2.MoveTowards(
-            transform.position, BasePosition, _speed * Time.deltaTime);
+            transform.position, BasePosition, currentSpeed * Time.deltaTime);
 
         if (Vector2.Distance(transform.position, BasePosition) < REACH_THRESHOLD)
         {
             Base.Instance?.TakeDamage(_damage);
             Deactivate();
         }
+    }
+
+    public void ApplySlow(float factor, float duration)
+    {
+        _slowFactor = Mathf.Max(_slowFactor, Mathf.Clamp01(factor));
+        _slowTimer = Mathf.Max(_slowTimer, duration);
+
+        // Blue tint when slowed
+        if (_sr != null)
+            _sr.color = Color.Lerp(_baseColor, new Color(0.4f, 0.7f, 1f), _slowFactor);
     }
 
     public void TakeDamage(float amount)

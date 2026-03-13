@@ -44,7 +44,9 @@ public class GameUI : MonoBehaviour
 
     // Reroll
     private Button _rerollButton;
-    private const int RerollCost = 3;
+    private Text _rerollText;
+    private const int BaseRerollCost = 5;
+    private int _rerollCount;
 
     void Awake()
     {
@@ -79,7 +81,11 @@ public class GameUI : MonoBehaviour
     private void UpdateWaveDisplay(int wave)
     {
         if (_waveText != null)
-            _waveText.text = $"Wave {wave}";
+        {
+            bool isBoss = wave % 5 == 0;
+            _waveText.text = isBoss ? $"BOSS WAVE {wave}" : $"Wave {wave}";
+            _waveText.color = isBoss ? new Color(1f, 0.3f, 0.2f) : Color.white;
+        }
     }
 
     private void UpdateHealthDisplay(float current, float max)
@@ -155,9 +161,11 @@ public class GameUI : MonoBehaviour
         if (_shopWaveText != null)
             _shopWaveText.text = $"Wave {nextWave} incoming!";
 
+        _rerollCount = 0;
         DrawNewCards();
         RefreshInventoryDisplay();
         UpdateShopStatsText();
+        UpdateRerollButton();
         _shopPanel.SetActive(true);
     }
 
@@ -171,7 +179,8 @@ public class GameUI : MonoBehaviour
     {
         if (CardSystem.Instance == null) return;
 
-        _drawnCards = CardSystem.Instance.DrawCards(3);
+        int currentWave = GameManager.Instance?.CurrentWave ?? 0;
+        _drawnCards = CardSystem.Instance.DrawCards(3, currentWave);
         var inv = CardInventory.Instance != null
             ? new List<CardDef>(CardInventory.Instance.Cards)
             : new List<CardDef>();
@@ -187,7 +196,15 @@ public class GameUI : MonoBehaviour
                 _shopDescTexts[i].text = card.Description;
                 _shopRarityTexts[i].text = card.Rarity.ToString().ToUpper();
                 _shopRarityTexts[i].color = GetRarityColor(card.Rarity);
-                _shopCostTexts[i].text = $"${card.Cost}";
+                int buyCost = CardInventory.Instance != null
+                    ? CardInventory.Instance.GetBuyCost(card) : card.Cost;
+                bool isUpgrade = CardInventory.Instance != null
+                    && CardInventory.Instance.HasDuplicate(card);
+                int dupLevel = CardInventory.Instance != null
+                    ? CardInventory.Instance.GetDuplicateLevel(card) : 0;
+                _shopCostTexts[i].text = isUpgrade
+                    ? $"${buyCost} UP Lv.{dupLevel + 1}"
+                    : $"${buyCost}";
                 _shopTagTexts[i].text = card.GetTagString();
                 _shopTagTexts[i].color = GetTagColor(card.Tags);
 
@@ -221,11 +238,7 @@ public class GameUI : MonoBehaviour
             _shopCostTexts[i].color = canBuy ? new Color(1f, 0.85f, 0.2f) : new Color(0.6f, 0.3f, 0.3f);
         }
 
-        if (_rerollButton != null)
-        {
-            int money = Wallet.Instance != null ? Wallet.Instance.Money : 0;
-            _rerollButton.interactable = money >= RerollCost;
-        }
+        UpdateRerollButton();
     }
 
     private void OnBuyCard(int index)
@@ -243,10 +256,23 @@ public class GameUI : MonoBehaviour
         }
     }
 
+    private int CurrentRerollCost => BaseRerollCost * (1 << _rerollCount);
+
     private void OnReroll()
     {
-        if (Wallet.Instance == null || !Wallet.Instance.TrySpend(RerollCost)) return;
+        if (Wallet.Instance == null || !Wallet.Instance.TrySpend(CurrentRerollCost)) return;
+        _rerollCount++;
         DrawNewCards();
+        UpdateRerollButton();
+    }
+
+    private void UpdateRerollButton()
+    {
+        if (_rerollButton == null) return;
+        int money = Wallet.Instance != null ? Wallet.Instance.Money : 0;
+        _rerollButton.interactable = money >= CurrentRerollCost;
+        if (_rerollText != null)
+            _rerollText.text = $"REROLL ${CurrentRerollCost}";
     }
 
     private void RefreshShopBonusTexts()
@@ -278,7 +304,8 @@ public class GameUI : MonoBehaviour
                 _invSlots[i].SetActive(true);
                 var card = inventory.Cards[i];
 
-                _invNameTexts[i].text = card.Name;
+                string lvlTag = card.Level > 1 ? $" Lv.{card.Level}" : "";
+                _invNameTexts[i].text = card.Name + lvlTag;
                 _invBonusTexts[i].text = inventory.GetCardBonusText(i);
                 _invBonusTexts[i].color = card.SynergyBonus != null
                     ? new Color(0.4f, 1f, 0.6f)
@@ -466,9 +493,10 @@ public class GameUI : MonoBehaviour
 
         // Reroll button
         var rerollGO = MakeButton(_shopPanel.transform, "RerollBtn",
-            $"REROLL ${RerollCost}", new Color(0.5f, 0.4f, 0.2f, 0.9f),
+            $"REROLL ${BaseRerollCost}", new Color(0.5f, 0.4f, 0.2f, 0.9f),
             new Vector2(0.35f, 0.08f), new Vector2(140, 40), 17);
         _rerollButton = rerollGO.GetComponent<Button>();
+        _rerollText = rerollGO.GetComponentInChildren<Text>();
         _rerollButton.onClick.AddListener(OnReroll);
 
         // Next Wave button
@@ -686,6 +714,7 @@ public class GameUI : MonoBehaviour
             CardRarity.Common => new Color(0.7f, 0.7f, 0.7f),
             CardRarity.Rare => new Color(0.3f, 0.6f, 1f),
             CardRarity.Epic => new Color(0.8f, 0.4f, 1f),
+            CardRarity.Legendary => new Color(1f, 0.8f, 0.2f),
             _ => Color.white,
         };
     }

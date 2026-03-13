@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum CardRarity { Common, Rare, Epic }
+public enum CardRarity { Common, Rare, Epic, Legendary }
 
 [Flags]
 public enum CardTag
@@ -15,8 +15,19 @@ public enum CardTag
     Shield    = 1 << 4,
 }
 
+public enum SpecialType
+{
+    None,
+    LightningEveryN,
+    GuaranteedCritEveryN,
+    FrostShot,
+    VampiricShot,
+    ExplosiveEveryN,
+}
+
 public struct StatBonus
 {
+    // Additive stats
     public float FlatDamage;
     public float DamageMult;
     public float FireRate;
@@ -26,6 +37,11 @@ public struct StatBonus
     public int Pierce;
     public float Splash;
     public float MaxHealth;
+
+    // Multiplicative finals (applied as 1 + value after all additive)
+    public float FinalDamageMult;
+    public float FinalFireRateMult;
+    public float FinalCritMultMult;
 
     public static StatBonus operator +(StatBonus a, StatBonus b) => new StatBonus
     {
@@ -38,6 +54,9 @@ public struct StatBonus
         Pierce = a.Pierce + b.Pierce,
         Splash = a.Splash + b.Splash,
         MaxHealth = a.MaxHealth + b.MaxHealth,
+        FinalDamageMult = a.FinalDamageMult + b.FinalDamageMult,
+        FinalFireRateMult = a.FinalFireRateMult + b.FinalFireRateMult,
+        FinalCritMultMult = a.FinalCritMultMult + b.FinalCritMultMult,
     };
 }
 
@@ -51,6 +70,9 @@ public class CardDef
     public int Cost;
     public CardTag Tags;
     public bool IsConsumable;
+    public int Level = 1;
+    public const int MaxLevel = 5;
+    public int MinWave;
 
     // Base flat stats (always applied)
     public float BaseFlatDamage;
@@ -64,33 +86,52 @@ public class CardDef
     public float BaseMaxHealth;
     public float HealAmount;
 
+    // Special ability
+    public SpecialType Special;
+    public int SpecialN;
+    public float SpecialValue;
+
     // Synergy: extra stats computed from inventory
     public Func<List<CardDef>, StatBonus> SynergyBonus;
 
-    public int SellValue => Mathf.Max(1, Mathf.RoundToInt(Cost * 0.5f));
+    public int SellValue => Mathf.Max(1, Mathf.RoundToInt(Cost * 0.5f * Level));
+    public int UpgradeCost(int currentLevel) => Cost * (currentLevel + 1);
 
     public bool HasTag(CardTag tag) => (Tags & tag) != 0;
 
     public StatBonus GetTotalBonus(List<CardDef> inventory)
     {
+        float mult = Level;
         var bonus = new StatBonus
         {
-            FlatDamage = BaseFlatDamage,
-            DamageMult = BaseDamageMult,
-            FireRate = BaseFireRate,
-            ExtraArrows = BaseExtraArrows,
-            CritChance = BaseCritChance,
-            CritMult = BaseCritMult,
-            Pierce = BasePierce,
-            Splash = BaseSplash,
-            MaxHealth = BaseMaxHealth,
+            FlatDamage = BaseFlatDamage * mult,
+            DamageMult = BaseDamageMult * mult,
+            FireRate = BaseFireRate * mult,
+            ExtraArrows = Mathf.RoundToInt(BaseExtraArrows * mult),
+            CritChance = BaseCritChance * mult,
+            CritMult = BaseCritMult * mult,
+            Pierce = Mathf.RoundToInt(BasePierce * mult),
+            Splash = BaseSplash * mult,
+            MaxHealth = BaseMaxHealth * mult,
         };
 
         if (SynergyBonus != null)
-            bonus = bonus + SynergyBonus(inventory);
+        {
+            var syn = SynergyBonus(inventory);
+            // Synergy bonuses also scale with level
+            syn.FinalDamageMult *= mult;
+            syn.FinalFireRateMult *= mult;
+            syn.FinalCritMultMult *= mult;
+            syn.FlatDamage *= mult;
+            syn.FireRate *= mult;
+            syn.CritChance *= mult;
+            bonus = bonus + syn;
+        }
 
         return bonus;
     }
+
+    public bool CanUpgrade() => !IsConsumable && Level < MaxLevel;
 
     public string GetBonusText(List<CardDef> inventory)
     {
@@ -105,7 +146,24 @@ public class CardDef
         if (b.Pierce > 0) parts.Add($"+{b.Pierce} PIERCE");
         if (b.Splash > 0.01f) parts.Add($"+{b.Splash:0.#} SPLASH");
         if (b.MaxHealth > 0.01f) parts.Add($"+{b.MaxHealth:0} HP");
+        if (b.FinalDamageMult > 0.001f) parts.Add($"x{1f + b.FinalDamageMult:0.##} DMG");
+        if (b.FinalFireRateMult > 0.001f) parts.Add($"x{1f + b.FinalFireRateMult:0.##} RATE");
+        if (b.FinalCritMultMult > 0.001f) parts.Add($"x{1f + b.FinalCritMultMult:0.##} CRIT");
+        if (Special != SpecialType.None) parts.Add(GetSpecialText());
         return parts.Count > 0 ? string.Join(", ", parts) : "";
+    }
+
+    private string GetSpecialText()
+    {
+        return Special switch
+        {
+            SpecialType.LightningEveryN => $"Lightning/{SpecialN}",
+            SpecialType.GuaranteedCritEveryN => $"AutoCrit/{SpecialN}",
+            SpecialType.FrostShot => "FROST",
+            SpecialType.VampiricShot => $"Lifesteal {SpecialValue}",
+            SpecialType.ExplosiveEveryN => $"Explode/{SpecialN}",
+            _ => "",
+        };
     }
 
     public static int CountTag(List<CardDef> inv, CardTag tag)
