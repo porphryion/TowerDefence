@@ -84,6 +84,8 @@ public class EnemySpawner : MonoBehaviour
         while (true)
         {
             _currentWave++;
+            if (Base.Instance != null)
+                Base.Instance.ResetFlashCharges();
             int count = Mathf.RoundToInt(initialEnemiesPerWave * Mathf.Pow(waveScaleMultiplier, _currentWave - 1));
 
             float health = baseHealth + healthPerWave * (_currentWave - 1);
@@ -96,6 +98,16 @@ public class EnemySpawner : MonoBehaviour
             {
                 SpawnEnemy(health, speed, dmg);
                 yield return new WaitForSeconds(spawnInterval);
+            }
+
+            // Wait for all enemies to die or return to pool
+            yield return new WaitUntil(() => _activeEnemies <= 0);
+
+            // Show upgrades after wave 2+
+            if (_currentWave >= 2 && UpgradeManager.Instance != null)
+            {
+                UpgradeManager.Instance.ShowUpgrades();
+                yield return new WaitUntil(() => !UpgradeManager.Instance.IsUpgradeActive);
             }
 
             yield return new WaitForSeconds(timeBetweenWaves);

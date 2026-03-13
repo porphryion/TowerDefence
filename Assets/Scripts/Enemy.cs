@@ -21,7 +21,7 @@ public class Enemy : MonoBehaviour
     private Transform _fillTransform;
     private SpriteRenderer _fillRenderer;
 
-    private static readonly Vector2 BasePosition = Vector2.zero;
+    private Vector2 BasePosition => Base.Instance != null ? (Vector2)Base.Instance.transform.position : Vector2.zero;
     private static Sprite _sharedSprite;
 
     void Awake()
@@ -82,8 +82,11 @@ public class Enemy : MonoBehaviour
 
     void Update()
     {
-        transform.position = Vector2.MoveTowards(transform.position, BasePosition, moveSpeed * Time.deltaTime);
-        if ((Vector2)transform.position == BasePosition)
+        if (Base.Instance != null && Base.Instance.IsGameOver) return;
+
+        Vector2 target = BasePosition;
+        transform.position = Vector2.MoveTowards(transform.position, target, moveSpeed * Time.deltaTime);
+        if (Vector2.Distance(transform.position, target) < 0.3f)
             OnReachBase();
     }
 
@@ -104,7 +107,12 @@ public class Enemy : MonoBehaviour
             Die();
     }
 
-    void Die() => _spawner.ReturnToPool(gameObject);
+    void Die()
+    {
+        if (UpgradeManager.Instance != null)
+            UpgradeManager.Instance.AddGold(UpgradeManager.Instance.goldPerKill);
+        _spawner.ReturnToPool(gameObject);
+    }
 
     // ── Health bar ────────────────────────────────────────────────────────────
 

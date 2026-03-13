@@ -4,114 +4,221 @@ using UnityEngine.InputSystem;
 
 public class CursorAoE : MonoBehaviour
 {
-    [Header("AoE Settings")]
-    public float radius = 2f;
-    public float damagePerSecond = 20f;
-    [Tooltip("How often damage ticks (seconds).")]
-    public float tickInterval = 0.15f;
+    [Header("Shooting")]
+    public float bulletDamage = 25f;
+    public float bulletSpeed = 15f;
+    public float fireInterval = 0.15f;
+    public float bulletLifetime = 3f;
+    public int extraBullets = 0;
+    public float spreadAngle = 10f;
 
-    [Header("Visual")]
-    public Color ringColor = new Color(1f, 0.3f, 0.1f, 0.9f);
-    [Tooltip("Ring border thickness in pixels (texture is 256px).")]
-    [Range(2, 20)]
-    public int ringThickness = 6;
+    [Header("Bullet Visual")]
+    public float bulletSize = 0.15f;
+    public Color bulletColor = new Color(1f, 0.9f, 0.2f);
 
-    private float _tickTimer;
+    [Header("Pool")]
+    public int poolSize = 100;
+
+    private float _fireTimer;
     private Camera _cam;
-    private readonly List<Enemy> _snapshot = new List<Enemy>();
+    private Queue<Bullet> _pool = new Queue<Bullet>();
+    private List<Bullet> _active = new List<Bullet>();
+    private static Sprite _bulletSprite;
 
     void Awake()
     {
         _cam = Camera.main;
-        BuildRingSprite();
+        EnsureBulletSprite();
+        InitPool();
+
+        // Remove any SpriteRenderer on this object (old ring visual)
+        SpriteRenderer sr = GetComponent<SpriteRenderer>();
+        if (sr != null) Destroy(sr);
     }
 
-    // ── Visual — SpriteRenderer ring ──────────────────────────────────────────
-
-    void BuildRingSprite()
+    static void EnsureBulletSprite()
     {
-        const int size = 256;
+        if (_bulletSprite != null) return;
+        int size = 16;
         Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
         tex.filterMode = FilterMode.Bilinear;
-        tex.wrapMode   = TextureWrapMode.Clamp;
-
         Color[] pixels = new Color[size * size];
-
-        float center  = size * 0.5f;
-        float outerR  = center - 1f;
-        float innerR  = outerR - ringThickness;
-        float outerR2 = outerR * outerR;
-        float innerR2 = innerR * innerR;
+        float center = size * 0.5f;
+        float r2 = center * center;
 
         for (int y = 0; y < size; y++)
         {
             for (int x = 0; x < size; x++)
             {
-                float dx = x - center;
-                float dy = y - center;
-                float d2 = dx * dx + dy * dy;
-                pixels[y * size + x] = (d2 >= innerR2 && d2 <= outerR2) ? ringColor : Color.clear;
+                float dx = x - center + 0.5f;
+                float dy = y - center + 0.5f;
+                pixels[y * size + x] = (dx * dx + dy * dy <= r2) ? Color.white : Color.clear;
             }
         }
 
         tex.SetPixels(pixels);
         tex.Apply();
-
-        // PPU = size → sprite is 1×1 world unit. Scale by diameter to match radius.
-        Sprite spr = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
-
-        SpriteRenderer sr = gameObject.AddComponent<SpriteRenderer>();
-        sr.sprite       = spr;
-        sr.sortingOrder = 10;
-
-        transform.localScale = Vector3.one * (radius * 2f);
+        _bulletSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
     }
 
-    // ── Update — follow mouse & tick damage ───────────────────────────────────
+    void InitPool()
+    {
+        for (int i = 0; i < poolSize; i++)
+            _pool.Enqueue(CreateBullet());
+    }
+
+    Bullet CreateBullet()
+    {
+        GameObject obj = new GameObject("Bullet");
+        obj.SetActive(false);
+        SpriteRenderer sr = obj.AddComponent<SpriteRenderer>();
+        sr.sprite = _bulletSprite;
+        sr.color = bulletColor;
+        sr.sortingOrder = 8;
+        obj.transform.localScale = Vector3.one * bulletSize;
+
+        Bullet b = new Bullet { go = obj, sr = sr };
+        return b;
+    }
+
+    Bullet GetBullet()
+    {
+        if (_pool.Count == 0)
+            _pool.Enqueue(CreateBullet());
+        return _pool.Dequeue();
+    }
+
+    void ReturnBullet(Bullet b)
+    {
+        b.go.SetActive(false);
+        _pool.Enqueue(b);
+    }
+
+    // ── Update ──────────────────────────────────────────────────────────────────
 
     void Update()
     {
-        // New Input System: read mouse screen position
         if (Mouse.current == null) return;
+        if (Base.Instance != null && Base.Instance.IsGameOver) return;
+
         Vector2 screenPos = Mouse.current.position.ReadValue();
+        Vector3 mouseWorld = _cam.ScreenToWorldPoint(new Vector3(screenPos.x, screenPos.y, 0f));
+        mouseWorld.z = 0f;
 
-        Vector3 worldPos = _cam.ScreenToWorldPoint(new Vector3(screenPos.x, screenPos.y, 0f));
-        worldPos.z = 0f;
-        transform.position = worldPos;
-
-        _tickTimer += Time.deltaTime;
-        if (_tickTimer >= tickInterval)
+        // Fire bullets toward cursor
+        _fireTimer += Time.deltaTime;
+        if (_fireTimer >= fireInterval)
         {
-            _tickTimer = 0f;
-            ApplyDamage(worldPos);
+            _fireTimer = 0f;
+            FireBullets(mouseWorld);
+        }
+
+        // Move active bullets and check hits
+        UpdateBullets();
+    }
+
+    void FireBullets(Vector3 mouseWorld)
+    {
+        Vector3 origin = Vector3.zero;
+        if (Base.Instance != null)
+            origin = Base.Instance.transform.position;
+
+        Vector3 dir = (mouseWorld - origin).normalized;
+        if (dir.sqrMagnitude < 0.001f) dir = Vector3.up;
+
+        int totalBullets = 1 + extraBullets;
+
+        if (totalBullets == 1)
+        {
+            SpawnBullet(origin, dir);
+        }
+        else
+        {
+            float totalSpread = spreadAngle * (totalBullets - 1);
+            float startAngle = -totalSpread / 2f;
+
+            for (int i = 0; i < totalBullets; i++)
+            {
+                float angle = startAngle + spreadAngle * i;
+                Vector3 rotatedDir = Quaternion.Euler(0f, 0f, angle) * dir;
+                SpawnBullet(origin, rotatedDir);
+            }
         }
     }
 
-    // ── Damage — snapshot for safe iteration ──────────────────────────────────
-
-    void ApplyDamage(Vector3 center)
+    void SpawnBullet(Vector3 origin, Vector3 direction)
     {
-        float dmg = damagePerSecond * tickInterval;
-        float r2  = radius * radius;
+        Bullet b = GetBullet();
+        b.go.transform.position = origin;
+        b.direction = direction;
+        b.age = 0f;
+        b.go.transform.localScale = Vector3.one * bulletSize;
+        b.sr.color = bulletColor;
+        b.go.SetActive(true);
+        _active.Add(b);
+    }
 
-        _snapshot.Clear();
-        _snapshot.AddRange(Enemy.ActiveEnemies);
+    void UpdateBullets()
+    {
+        float hitRadius = bulletSize * 0.5f + 0.3f;
+        float hitR2 = hitRadius * hitRadius;
+        float dmg = bulletDamage;
 
-        foreach (Enemy e in _snapshot)
+        for (int i = _active.Count - 1; i >= 0; i--)
         {
-            if (e == null || !e.gameObject.activeInHierarchy) continue;
+            Bullet b = _active[i];
+            b.age += Time.deltaTime;
 
-            float dx = e.transform.position.x - center.x;
-            float dy = e.transform.position.y - center.y;
+            if (b.age > bulletLifetime)
+            {
+                ReturnBullet(b);
+                _active.RemoveAt(i);
+                continue;
+            }
 
-            if (dx * dx + dy * dy <= r2)
-                e.TakeDamage(dmg);
+            b.go.transform.position += b.direction * (bulletSpeed * Time.deltaTime);
+            Vector3 pos = b.go.transform.position;
+
+            // Check hit against enemies
+            bool hit = false;
+            for (int j = Enemy.ActiveEnemies.Count - 1; j >= 0; j--)
+            {
+                Enemy e = Enemy.ActiveEnemies[j];
+                if (e == null || !e.gameObject.activeInHierarchy) continue;
+
+                float dx = e.transform.position.x - pos.x;
+                float dy = e.transform.position.y - pos.y;
+
+                if (dx * dx + dy * dy <= hitR2)
+                {
+                    e.TakeDamage(dmg);
+                    hit = true;
+                    break;
+                }
+            }
+
+            if (hit)
+            {
+                ReturnBullet(b);
+                _active.RemoveAt(i);
+            }
         }
     }
 
-    void OnDrawGizmosSelected()
+    // ── Upgrade helpers ─────────────────────────────────────────────────────────
+
+    public void SetRadius(float newRadius)
     {
-        Gizmos.color = ringColor;
-        Gizmos.DrawWireSphere(transform.position, radius);
+        // Legacy — now unused, kept for UpgradeManager compatibility
+    }
+
+    // ── Bullet data ─────────────────────────────────────────────────────────────
+
+    private class Bullet
+    {
+        public GameObject go;
+        public SpriteRenderer sr;
+        public Vector3 direction;
+        public float age;
     }
 }
